@@ -1,6 +1,6 @@
 ﻿@namespace Azunt.Web.Components.Pages.Posts.Controls
 @using Azunt.PostManagement
-@inject IPostRepository PostRepository
+
 
 <div class="d-flex align-items-center">
     <select class="form-control" style="width: 250px;" @onchange="OnSelectChanged">
@@ -22,6 +22,9 @@
 </div>
 
 @code {
+    [Inject(Key = PostRepositoryKeys.Default)]
+    private IPostRepository PostRepository { get; set; } = null!;
+
     [Parameter]
     public string SelectedPost { get; set; } = "";
 

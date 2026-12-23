@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Azunt.PostManagement;
+using Azunt.Web.Components.Pages.Posts.Services;
 using System.Threading.Tasks;
 using System.IO;
 using System;
@@ -12,7 +13,8 @@ namespace Azunt.Apis.Posts
     {
         private readonly IPostStorageService _storageService;
 
-        public PostFileController(IPostStorageService storageService)
+        public PostFileController(
+            [FromKeyedServices(PostStorageRegistration.Default)] IPostStorageService storageService)
         {
             _storageService = storageService;
         }
@@ -26,16 +28,16 @@ namespace Azunt.Apis.Posts
         {
             try
             {
-                var stream = await _storageService.DownloadAsync(fileName);
+                var stream = await _storageService.DownloadAsync(PostFileName.Validate(fileName));
                 return File(stream, "application/octet-stream", fileName);
             }
             catch (FileNotFoundException)
             {
                 return NotFound($"File not found: {fileName}");
             }
-            catch (Exception ex)
+            catch (ArgumentException)
             {
-                return StatusCode(500, $"Download error: {ex.Message}");
+                return BadRequest("Invalid attachment name.");
             }
         }
     }

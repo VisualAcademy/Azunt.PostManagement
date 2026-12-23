@@ -17,7 +17,8 @@ namespace Azunt.Apis.Posts
     {
         private readonly IPostRepository _postRepository;
 
-        public PostExportController(IPostRepository postRepository)
+        public PostExportController(
+            [FromKeyedServices(PostRepositoryKeys.Default)] IPostRepository postRepository)
         {
             _postRepository = postRepository;
         }

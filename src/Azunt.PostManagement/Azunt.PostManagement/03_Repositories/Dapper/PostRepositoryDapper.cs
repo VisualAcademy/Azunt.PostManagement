@@ -20,52 +20,31 @@ public class PostRepositoryDapper : IPostRepository
 
     public async Task<Post> AddAsync(Post model)
     {
-        const string sql = @"
-            INSERT INTO Posts (Active, Created, CreatedBy, Name, Category, IsDeleted)
-            OUTPUT INSERTED.Id
-            VALUES (@Active, @Created, @CreatedBy, @Name, @Category, 0)";
-
         model.Created = DateTimeOffset.UtcNow;
-
+        model.Active ??= true;
+        model.IsDeleted = false;
         using var conn = GetConnection();
-        model.Id = await conn.ExecuteScalarAsync<long>(sql, model);
+        (model.Id, model.DisplayOrder) = await conn.QuerySingleAsync<(long, int)>(PostSql.Insert, model);
         return model;
     }
 
     public async Task<IEnumerable<Post>> GetAllAsync()
     {
-        const string sql = @"
-            SELECT Id, Active, Created, CreatedBy, Name, Category
-            FROM Posts
-            WHERE IsDeleted = 0
-            ORDER BY DisplayOrder";
-
         using var conn = GetConnection();
-        return await conn.QueryAsync<Post>(sql);
+        return await conn.QueryAsync<Post>(PostSql.All);
     }
 
     public async Task<Post> GetByIdAsync(long id)
     {
-        const string sql = @"
-            SELECT Id, Active, Created, CreatedBy, Name, Category
-            FROM Posts
-            WHERE Id = @Id AND IsDeleted = 0";
-
         using var conn = GetConnection();
-        return await conn.QuerySingleOrDefaultAsync<Post>(sql, new { Id = id }) ?? new Post();
+        return await conn.QuerySingleOrDefaultAsync<Post>(PostSql.ById, new { Id = id }) ?? new Post();
     }
 
     public async Task<bool> UpdateAsync(Post model)
     {
-        const string sql = @"
-            UPDATE Posts SET
-                Active = @Active,
-                Name = @Name,
-                Category = @Category
-            WHERE Id = @Id AND IsDeleted = 0";
-
         using var conn = GetConnection();
-        var affected = await conn.ExecuteAsync(sql, model);
+        model.Active ??= true;
+        var affected = await conn.ExecuteAsync(PostSql.Update, model);
         return affected > 0;
     }
 
@@ -89,53 +68,13 @@ public class PostRepositoryDapper : IPostRepository
         TParentIdentifier parentIdentifier,
         string category = "")
     {
-        var items = new List<Post>();
-        int totalCount = 0;
-
         using var conn = GetConnection();
-
-        var whereClauses = new List<string> { "IsDeleted = 0" };
         var parameters = new DynamicParameters();
-
-        if (!string.IsNullOrWhiteSpace(searchQuery))
-        {
-            whereClauses.Add("Name LIKE @SearchQuery");
-            parameters.Add("@SearchQuery", "%" + searchQuery + "%");
-        }
-
-        if (!string.IsNullOrWhiteSpace(category))
-        {
-            whereClauses.Add("Category = @Category");
-            parameters.Add("@Category", category);
-        }
-
-        string where = string.Join(" AND ", whereClauses);
-        string orderBy = sortOrder switch
-        {
-            "Name" => "ORDER BY Name",
-            "NameDesc" => "ORDER BY Name DESC",
-            "DisplayOrder" => "ORDER BY DisplayOrder",
-            _ => "ORDER BY DisplayOrder"
-        };
-
-        const string countSql = "SELECT COUNT(*) FROM Posts WHERE " + "{0}";
-        string countCommand = string.Format(countSql, where);
-
-        string dataSql = $@"
-            SELECT Id, Active, Created, CreatedBy, Name, Category
-            FROM Posts
-            WHERE {where}
-            {orderBy}
-            OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY";
-
-        parameters.Add("@Offset", pageIndex * pageSize);
-        parameters.Add("@PageSize", pageSize);
-
-        totalCount = await conn.ExecuteScalarAsync<int>(countCommand, parameters);
-        var result = await conn.QueryAsync<Post>(dataSql, parameters);
-
-        items = result.ToList();
-
+        var sql = PostSql.Page(pageIndex, pageSize, searchField, searchQuery, sortOrder,
+            parentIdentifier, category, (key, value) => parameters.Add(key, value));
+        using var result = await conn.QueryMultipleAsync(sql, parameters);
+        var totalCount = await result.ReadSingleAsync<int>();
+        var items = (await result.ReadAsync<Post>()).AsList();
         return new ArticleSet<Post, int>(items, totalCount);
     }
 

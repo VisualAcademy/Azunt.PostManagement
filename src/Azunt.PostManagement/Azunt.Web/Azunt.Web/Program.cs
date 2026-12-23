@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Azunt.PostManagement;
-using Azunt.Web.Components.Pages.Posts.Services; // 네임스페이스 임포트
+using Azunt.Web.Components.Pages.Posts.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -41,12 +41,10 @@ builder.Services.AddIdentityCore<ApplicationUser>(options => options.SignIn.Requ
 
 builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSender>();
 
-var defaultConnStr = builder.Configuration.GetConnectionString("DefaultConnection")
-    ?? throw new InvalidOperationException("DefaultConnection is missing in configuration.");
-
-builder.Services.AddDependencyInjectionContainerForPostApp(defaultConnStr);
-builder.Services.AddTransient<PostDbContextFactory>();
-builder.Services.AddScoped<IPostStorageService, AzureBlobStorageService>();
+// Keep every post endpoint and component on the same configured providers.
+var posts = builder.Configuration.GetSection("PostManagement");
+builder.Services.AddKeyedPostRepositories(connectionString, posts["Repository"] ?? PostRepositoryKeys.EfCore);
+builder.Services.AddPostStorage(posts["Storage"] ?? PostStorageRegistration.AzureBlob);
 
 var app = builder.Build();
 
@@ -55,7 +53,6 @@ PostsTableBuilder.Run(app.Services, forMaster: true);
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
-    app.UseWebAssemblyDebugging();
     app.UseMigrationsEndPoint();
 }
 else
@@ -69,6 +66,8 @@ app.UseHttpsRedirection();
 
 app.UseStaticFiles();
 app.UseAntiforgery();
+
+app.MapStaticAssets();
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()

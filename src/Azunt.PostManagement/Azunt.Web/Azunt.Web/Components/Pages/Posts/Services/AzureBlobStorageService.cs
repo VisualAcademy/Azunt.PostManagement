@@ -1,88 +1,61 @@
-﻿using Azunt.PostManagement;
+using Azunt.PostManagement;
+using Azure;
 using Azure.Storage.Blobs;
-using Microsoft.Extensions.Configuration;
-using System.IO;
-using System.Net;
-using System.Threading.Tasks;
-using System;
+using Azure.Storage.Blobs.Models;
 
-namespace Azunt.Web.Components.Pages.Posts.Services
+namespace Azunt.Web.Components.Pages.Posts.Services;
+
+public class AzureBlobStorageService : IPostStorageService
 {
-    public class AzureBlobStorageService : IPostStorageService
+    private readonly Lazy<BlobContainerClient> _container;
+    private readonly string _subFolder;
+
+    public AzureBlobStorageService(IConfiguration config, string subFolder = "posts")
     {
-        private readonly BlobContainerClient _containerClient;
-        private readonly string _subFolder;
-
-        public AzureBlobStorageService(IConfiguration config, string subFolder = "posts")
+        _subFolder = subFolder;
+        // Reading the list must not require a network call or permission to create containers.
+        _container = new Lazy<BlobContainerClient>(() =>
         {
-            _subFolder = subFolder;
-
-            var connStr = config["AzureBlobStorage:Default:ConnectionString"];
-            var containerName = config["AzureBlobStorage:Default:ContainerName"];
-
-            if (string.IsNullOrWhiteSpace(connStr) || string.IsNullOrWhiteSpace(containerName))
+            var connection = config["AzureBlobStorage:Default:ConnectionString"];
+            var name = config["AzureBlobStorage:Default:ContainerName"];
+            if (string.IsNullOrWhiteSpace(connection) || connection == "..." || string.IsNullOrWhiteSpace(name))
                 throw new InvalidOperationException("Azure Blob Storage configuration is missing.");
+            return new BlobContainerClient(connection, name);
+        });
+    }
 
-            _containerClient = new BlobContainerClient(connStr, containerName);
-            _containerClient.CreateIfNotExists();
-        }
+    private BlobClient GetBlob(string name) =>
+        _container.Value.GetBlobClient($"{_subFolder}/{PostFileName.Validate(name)}");
 
-        public async Task<string> UploadAsync(Stream stream, string fileName)
+    public async Task<string> UploadAsync(Stream stream, string fileName)
+    {
+        PostFileName.Validate(fileName);
+        var container = _container.Value;
+        if (!(await container.ExistsAsync()).Value)
+            await container.CreateIfNotExistsAsync();
+
+        // Browser streams may be non-seekable. Never overwrite another upload on a name collision.
+        for (var i = 0; ; i++)
         {
-            if (string.IsNullOrWhiteSpace(fileName))
-                throw new ArgumentException("File name cannot be empty.", nameof(fileName));
-
-            string safeFileName = await GetUniqueFileNameAsync(fileName);
-            string blobPath = $"{_subFolder}/{safeFileName}";
-
-            var blobClient = _containerClient.GetBlobClient(blobPath);
-            await blobClient.UploadAsync(stream, overwrite: true);
-
-            return safeFileName;
-        }
-
-        private async Task<string> GetUniqueFileNameAsync(string originalName)
-        {
-            string baseName = Path.GetFileNameWithoutExtension(originalName);
-            string extension = Path.GetExtension(originalName);
-            string newFileName = originalName;
-            int count = 1;
-
-            while (await _containerClient.GetBlobClient($"{_subFolder}/{newFileName}").ExistsAsync())
-            {
-                newFileName = $"{baseName}({count}){extension}";
-                count++;
-            }
-
-            return newFileName;
-        }
-
-        public async Task<Stream> DownloadAsync(string fileName)
-        {
-            if (string.IsNullOrWhiteSpace(fileName))
-                throw new ArgumentException("File name cannot be empty.", nameof(fileName));
-
-            string blobPath = $"{_subFolder}/{fileName}";
-
-            var blobClient = _containerClient.GetBlobClient(blobPath);
-
-            if (!await blobClient.ExistsAsync())
-                throw new FileNotFoundException($"Post file not found: {fileName}");
-
-            var response = await blobClient.DownloadAsync();
-            return response.Value.Content;
-        }
-
-        public async Task DeleteAsync(string fileName)
-        {
-            if (string.IsNullOrWhiteSpace(fileName))
-                throw new ArgumentException("File name cannot be empty.", nameof(fileName));
-
-            string blobPath = $"{_subFolder}/{fileName}";
-            string decodedPath = WebUtility.UrlDecode(blobPath);
-
-            var blobClient = _containerClient.GetBlobClient(decodedPath);
-            await blobClient.DeleteIfExistsAsync();
+            var name = PostFileName.WithSuffix(fileName, i);
+            var blob = GetBlob(name);
+            if ((await blob.ExistsAsync()).Value) continue;
+            await blob.UploadAsync(stream, overwrite: false);
+            return name;
         }
     }
+
+    public async Task<Stream> DownloadAsync(string fileName)
+    {
+        try
+        {
+            return (await GetBlob(fileName).DownloadStreamingAsync()).Value.Content;
+        }
+        catch (RequestFailedException ex) when (ex.ErrorCode == BlobErrorCode.BlobNotFound.ToString())
+        {
+            throw new FileNotFoundException("Attachment not found.", ex);
+        }
+    }
+
+    public async Task DeleteAsync(string fileName) => await GetBlob(fileName).DeleteIfExistsAsync();
 }

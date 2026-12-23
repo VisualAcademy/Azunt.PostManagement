@@ -13,6 +13,11 @@
     <button onclick="location.href = '/api/PostExport/Excel';" class="btn btn-sm btn-primary" style="float: right;">Excel Export</button>
 </h3>
 
+@if (deleteNotice != null)
+{
+    <div class="alert alert-warning" role="alert">@deleteNotice</div>
+}
+
 <div class="row">
     <div class="col-md-12">
         @if (models == null)
@@ -96,7 +101,7 @@
                                     {
                                         <td class="text-center">
                                             <button class="btn btn-sm btn-primary" @onclick="@(() => EditBy(m))">Edit</button>
-                                            <button class="btn btn-sm btn-danger" @onclick="@(() => DeleteBy(m))">Del</button>
+                                            <button type="button" class="btn btn-sm btn-danger" @onclick="() => DeleteBy(m)">Del</button>
                                             <button class="btn btn-sm btn-warning" @onclick="@(() => ToggleBy(m))">Change Active</button>
                                             <button class="btn btn-sm btn-light" @onclick="@(() => MoveUp(m.Id))"><span class="oi oi-chevron-top"></span></button>
                                             <button class="btn btn-sm btn-light" @onclick="@(() => MoveDown(m.Id))"><span class="oi oi-chevron-bottom"></span></button>
@@ -106,7 +111,7 @@
                                     {
                                         <td class="text-center">
                                             <button class="btn btn-sm btn-primary" @onclick="@(() => EditBy(m))">Edit</button>
-                                            <button class="btn btn-sm btn-danger" @onclick="@(() => DeleteBy(m))">Del</button>
+                                            <button type="button" class="btn btn-sm btn-danger" @onclick="() => DeleteBy(m)">Del</button>
 
                                             <button class="btn btn-sm btn-light" @onclick="@(() => MoveUp(m.Id))"><span class="oi oi-chevron-top"></span></button>
                                             <button class="btn btn-sm btn-light" @onclick="@(() => MoveDown(m.Id))"><span class="oi oi-chevron-bottom"></span></button>
@@ -130,11 +135,42 @@
     </div>
 </div>
 
-<Azunt.Web.Components.Pages.Posts.Components.ModalForm @ref="EditorFormReference" ModelSender="model" CreateCallback="CreateOrEdit" EditCallback="CreateOrEdit" UserName="@UserName" ParentId="@ParentId" ParentKey="@ParentKey">
+<Azunt.Web.Components.Pages.Posts.Components.ModalForm @ref="EditorFormReference" ModelSender="model" CreateCallback="CreateOrEdit" EditCallback="CreateOrEdit" UserName="@UserName" ParentId="@ParentId" ParentKey="@ParentKey" Category="@Category">
     <EditorFormTitle>@EditorFormTitle</EditorFormTitle>
 </Azunt.Web.Components.Pages.Posts.Components.ModalForm>
 
-<Azunt.Components.Dialogs.DeleteDialog @ref="DeleteDialogReference" OnClickCallback="DeleteClick" />
+@if (pendingDelete is { } target)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true"
+         aria-labelledby="post-delete-title" aria-describedby="post-delete-description"
+         style="background-color: rgba(0,0,0,0.5);" @onkeydown="HandleDeleteKey">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content shadow">
+                <div class="modal-header">
+                    <h5 id="post-delete-title" class="modal-title">Delete post</h5>
+                    <button type="button" class="btn-close" aria-label="Close" disabled="@isDeleting" @onclick="CancelDelete"></button>
+                </div>
+                <div class="modal-body text-break" id="post-delete-description">
+                    <p class="mb-0">Delete <strong>@target.Name</strong> (ID @target.Id)?</p>
+                    @if (!string.IsNullOrEmpty(target.FileName))
+                    {
+                        <p class="mt-2 mb-0">The attachment <strong>@target.FileName</strong> will also be deleted.</p>
+                    }
+                    @if (deleteError != null)
+                    {
+                        <div class="alert alert-danger mt-3 mb-0" role="alert">@deleteError</div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @ref="cancelDeleteButton" disabled="@isDeleting" @onclick="CancelDelete">Cancel</button>
+                    <button type="button" class="btn btn-danger" disabled="@isDeleting" @onclick="DeleteClick">
+                        @(isDeleting ? "Deleting…" : "Delete")
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
 
 @if (IsInlineDialogShow)
 {
@@ -157,4 +193,4 @@
     </div>
 }
 
-<Azunt.Web.Components.Pages.Posts.Controls.PostComboBox />
+<Azunt.Web.Components.Pages.Posts.Controls.PostComboBox @key="comboRevision" />

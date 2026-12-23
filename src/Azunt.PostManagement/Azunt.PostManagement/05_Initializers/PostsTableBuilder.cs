@@ -27,11 +27,11 @@ namespace Azunt.PostManagement
                 try
                 {
                     EnsurePostsTable(connStr);
-                    _logger.LogInformation($"Posts table processed (tenant DB): {connStr}");
+                    _logger.LogInformation("Posts table processed (tenant DB)");
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, $"[{connStr}] Error processing tenant DB");
+                    _logger.LogError(ex, "Error processing tenant DB");
                 }
             }
         }
@@ -83,7 +83,7 @@ namespace Azunt.PostManagement
                 // Check if 'Posts' table exists
                 var cmdCheck = new SqlCommand(@"
                     SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES 
-                    WHERE TABLE_NAME = 'Posts'", connection);
+                    WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = 'Posts'", connection);
 
                 int tableCount = (int)cmdCheck.ExecuteScalar();
 
@@ -213,7 +213,7 @@ namespace Azunt.PostManagement
                 {
                     var cmdColCheck = new SqlCommand(@"
                         SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS 
-                        WHERE TABLE_NAME = 'Posts' AND COLUMN_NAME = @ColumnName", connection);
+                        WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = 'Posts' AND COLUMN_NAME = @ColumnName", connection);
                     cmdColCheck.Parameters.AddWithValue("@ColumnName", columnName);
 
                     int columnExists = (int)cmdColCheck.ExecuteScalar();

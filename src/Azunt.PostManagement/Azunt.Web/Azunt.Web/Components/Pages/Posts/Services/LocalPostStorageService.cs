@@ -1,83 +1,65 @@
-﻿using Azunt.PostManagement;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.Extensions.Logging;
-using System;
-using System.IO;
-using System.Threading.Tasks;
+using Azunt.PostManagement;
 
-namespace Azunt.Web.Components.Pages.Posts.Services
+namespace Azunt.Web.Components.Pages.Posts.Services;
+
+public class LocalPostStorageService : IPostStorageService
 {
-    public class LocalPostStorageService : IPostStorageService
+    private readonly string _rootPath;
+    private readonly ILogger<LocalPostStorageService> _logger;
+
+    public LocalPostStorageService(IWebHostEnvironment env, ILogger<LocalPostStorageService> logger,
+        string subFolder = "posts")
     {
-        private readonly string _container = "files";
-        private readonly string _subFolder;
-        private readonly string _rootPath;
-        private readonly ILogger<LocalPostStorageService> _logger;
+        _logger = logger;
+        // Serve attachments only via PostFileController, outside wwwroot.
+        _rootPath = Path.Combine(env.ContentRootPath, "App_Data", PostFileName.Validate(subFolder));
+    }
 
-        public LocalPostStorageService(IWebHostEnvironment env, ILogger<LocalPostStorageService> logger, string subFolder = "posts")
+    private string GetPath(string name) => Path.Combine(_rootPath, PostFileName.Validate(name));
+
+    public async Task<string> UploadAsync(Stream stream, string fileName)
+    {
+        PostFileName.Validate(fileName);
+        Directory.CreateDirectory(_rootPath);
+        for (var i = 0; ; i++)
         {
-            _logger = logger;
-            _subFolder = subFolder;
-
-            _rootPath = Path.Combine(env.WebRootPath, _container, _subFolder);
-
-            if (!Directory.Exists(_rootPath))
+            var name = PostFileName.WithSuffix(fileName, i);
+            var path = GetPath(name);
+            FileStream file;
+            try
             {
-                Directory.CreateDirectory(_rootPath);
+                file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true);
             }
-        }
-
-        public async Task<string> UploadAsync(Stream stream, string fileName)
-        {
-            string safeFileName = GetUniqueFileName(fileName);
-            string fullPath = Path.Combine(_rootPath, safeFileName);
-
-            using (var fileStream = File.Create(fullPath))
+            catch (IOException) when (File.Exists(path))
             {
-                await stream.CopyToAsync(fileStream);
+                continue;
             }
 
-            // 웹 접근 가능한 상대 경로 반환
-            return $"/{_container}/{_subFolder}/{safeFileName}";
-        }
-
-        public Task<Stream> DownloadAsync(string fileName)
-        {
-            string fullPath = Path.Combine(_rootPath, fileName);
-
-            if (!File.Exists(fullPath))
-                throw new FileNotFoundException($"Post not found: {fileName}");
-
-            var stream = File.OpenRead(fullPath);
-            return Task.FromResult<Stream>(stream);
-        }
-
-        public Task DeleteAsync(string fileName)
-        {
-            string fullPath = Path.Combine(_rootPath, fileName);
-
-            if (File.Exists(fullPath))
+            try
             {
-                File.Delete(fullPath);
+                await using (file) await stream.CopyToAsync(file);
+                return name;
             }
-
-            return Task.CompletedTask;
-        }
-
-        private string GetUniqueFileName(string originalName)
-        {
-            string baseName = Path.GetFileNameWithoutExtension(originalName);
-            string extension = Path.GetExtension(originalName);
-            string newFileName = originalName;
-            int count = 1;
-
-            while (File.Exists(Path.Combine(_rootPath, newFileName)))
+            catch
             {
-                newFileName = $"{baseName}({count}){extension}";
-                count++;
+                try { File.Delete(path); }
+                catch (IOException ex) { _logger.LogWarning(ex, "Unable to clean up incomplete attachment."); }
+                throw;
             }
-
-            return newFileName;
         }
+    }
+
+    public Task<Stream> DownloadAsync(string fileName)
+    {
+        var path = GetPath(fileName);
+        if (!File.Exists(path)) throw new FileNotFoundException("Attachment not found.");
+        return Task.FromResult<Stream>(File.OpenRead(path));
+    }
+
+    public Task DeleteAsync(string fileName)
+    {
+        var path = GetPath(fileName);
+        if (File.Exists(path)) File.Delete(path);
+        return Task.CompletedTask;
     }
 }

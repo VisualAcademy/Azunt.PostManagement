@@ -2,6 +2,8 @@
 
     <PropertyGroup>
         <TargetFramework>net11.0</TargetFramework>
+        <VersionPrefix>1.1.0</VersionPrefix>
+        <DefaultItemExcludes>$(DefaultItemExcludes);App_Data/posts/**</DefaultItemExcludes>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <UserSecretsId>aspnet-Azunt.Web-b1be53da-207f-4bb6-aae2-057a49d4c8be</UserSecretsId>

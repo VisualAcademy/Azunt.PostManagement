@@ -18,27 +18,53 @@ public class PostRepositoryAdoNet : IPostRepository
 
     private SqlConnection GetConnection() => new(_connectionString);
 
+    private static void AddFields(SqlCommand cmd, Post model)
+    {
+        model.Active ??= true;
+        cmd.Parameters.AddWithValue("@Active", model.Active.Value);
+        cmd.Parameters.Add("@Name", SqlDbType.NVarChar, 255).Value = (object?)model.Name ?? DBNull.Value;
+        cmd.Parameters.Add("@Category", SqlDbType.NVarChar, 255).Value = (object?)model.Category ?? DBNull.Value;
+        cmd.Parameters.Add("@Title", SqlDbType.NVarChar, 512).Value = (object?)model.Title ?? DBNull.Value;
+        cmd.Parameters.Add("@FileName", SqlDbType.NVarChar, 255).Value = (object?)model.FileName ?? DBNull.Value;
+        cmd.Parameters.Add("@FileSize", SqlDbType.Int).Value = (object?)model.FileSize ?? DBNull.Value;
+        cmd.Parameters.Add("@DownCount", SqlDbType.Int).Value = (object?)model.DownCount ?? DBNull.Value;
+        cmd.Parameters.Add("@ParentId", SqlDbType.BigInt).Value = (object?)model.ParentId ?? DBNull.Value;
+        cmd.Parameters.Add("@ParentKey", SqlDbType.NVarChar, 255).Value = (object?)model.ParentKey ?? DBNull.Value;
+    }
+
+    private static Post ReadPost(SqlDataReader reader) => new()
+    {
+        Id = reader.GetInt64(0),
+        Active = reader.IsDBNull(1) ? null : reader.GetBoolean(1),
+        Created = reader.IsDBNull(2) ? default : reader.GetDateTimeOffset(2),
+        CreatedBy = reader.IsDBNull(3) ? null : reader.GetString(3),
+        Name = reader.IsDBNull(4) ? null : reader.GetString(4),
+        Category = reader.IsDBNull(5) ? null : reader.GetString(5),
+        Title = reader.IsDBNull(6) ? null : reader.GetString(6),
+        FileName = reader.IsDBNull(7) ? null : reader.GetString(7),
+        FileSize = reader.IsDBNull(8) ? null : reader.GetInt32(8),
+        DownCount = reader.IsDBNull(9) ? null : reader.GetInt32(9),
+        ParentId = reader.IsDBNull(10) ? null : reader.GetInt64(10),
+        ParentKey = reader.IsDBNull(11) ? null : reader.GetString(11),
+        DisplayOrder = reader.IsDBNull(12) ? 0 : reader.GetInt32(12)
+    };
+
     public async Task<Post> AddAsync(Post model)
     {
         using var conn = GetConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-            INSERT INTO Posts (Active, Created, CreatedBy, Name, Category, IsDeleted)
-            OUTPUT INSERTED.Id
-            VALUES (@Active, @Created, @CreatedBy, @Name, @Category, 0)";
-        cmd.Parameters.AddWithValue("@Active", model.Active ?? true);
-        cmd.Parameters.AddWithValue("@Created", DateTimeOffset.UtcNow);
-        cmd.Parameters.AddWithValue("@CreatedBy", model.CreatedBy ?? (object)DBNull.Value);
-        cmd.Parameters.AddWithValue("@Name", model.Name ?? (object)DBNull.Value);
-        cmd.Parameters.AddWithValue("@Category", model.Category ?? (object)DBNull.Value);
+        cmd.CommandText = PostSql.Insert;
+        model.Created = DateTimeOffset.UtcNow;
+        model.IsDeleted = false;
+        AddFields(cmd, model);
+        cmd.Parameters.AddWithValue("@Created", model.Created);
+        cmd.Parameters.Add("@CreatedBy", SqlDbType.NVarChar, 255).Value = (object?)model.CreatedBy ?? DBNull.Value;
 
         await conn.OpenAsync();
-        var result = await cmd.ExecuteScalarAsync();
-        if (result == null)
-        {
-            throw new InvalidOperationException("Failed to insert Post. No ID was returned.");
-        }
-        model.Id = (long)result;
+        using var reader = await cmd.ExecuteReaderAsync();
+        if (!await reader.ReadAsync()) throw new InvalidOperationException("No post ID returned.");
+        model.Id = reader.GetInt64(0);
+        model.DisplayOrder = reader.GetInt32(1);
         return model;
     }
 
@@ -47,23 +73,10 @@ public class PostRepositoryAdoNet : IPostRepository
         var result = new List<Post>();
         using var conn = GetConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT Id, Active, Created, CreatedBy, Name, Category FROM Posts WHERE IsDeleted = 0 ORDER BY DisplayOrder";
-
+        cmd.CommandText = PostSql.All;
         await conn.OpenAsync();
         using var reader = await cmd.ExecuteReaderAsync();
-        while (await reader.ReadAsync())
-        {
-            result.Add(new Post
-            {
-                Id = reader.GetInt64(0),
-                Active = reader.IsDBNull(1) ? (bool?)null : reader.GetBoolean(1),
-                Created = reader.GetDateTimeOffset(2),
-                CreatedBy = reader.IsDBNull(3) ? null : reader.GetString(3),
-                Name = reader.IsDBNull(4) ? null : reader.GetString(4),
-                Category = reader.IsDBNull(5) ? null : reader.GetString(5)
-            });
-        }
-
+        while (await reader.ReadAsync()) result.Add(ReadPost(reader));
         return result;
     }
 
@@ -71,42 +84,20 @@ public class PostRepositoryAdoNet : IPostRepository
     {
         using var conn = GetConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT Id, Active, Created, CreatedBy, Name, Category FROM Posts WHERE Id = @Id AND IsDeleted = 0";
+        cmd.CommandText = PostSql.ById;
         cmd.Parameters.AddWithValue("@Id", id);
-
         await conn.OpenAsync();
         using var reader = await cmd.ExecuteReaderAsync();
-        if (await reader.ReadAsync())
-        {
-            return new Post
-            {
-                Id = reader.GetInt64(0),
-                Active = reader.IsDBNull(1) ? (bool?)null : reader.GetBoolean(1),
-                Created = reader.GetDateTimeOffset(2),
-                CreatedBy = reader.IsDBNull(3) ? null : reader.GetString(3),
-                Name = reader.IsDBNull(4) ? null : reader.GetString(4),
-                Category = reader.IsDBNull(5) ? null : reader.GetString(5)
-            };
-        }
-
-        return new Post();
+        return await reader.ReadAsync() ? ReadPost(reader) : new Post();
     }
 
     public async Task<bool> UpdateAsync(Post model)
     {
         using var conn = GetConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = @"
-            UPDATE Posts SET
-                Active = @Active,
-                Name = @Name,
-                Category = @Category
-            WHERE Id = @Id AND IsDeleted = 0";
-        cmd.Parameters.AddWithValue("@Active", model.Active ?? true);
-        cmd.Parameters.AddWithValue("@Name", model.Name ?? (object)DBNull.Value);
-        cmd.Parameters.AddWithValue("@Category", model.Category ?? (object)DBNull.Value);
+        cmd.CommandText = PostSql.Update;
+        AddFields(cmd, model);
         cmd.Parameters.AddWithValue("@Id", model.Id);
-
         await conn.OpenAsync();
         return await cmd.ExecuteNonQueryAsync() > 0;
     }
@@ -137,37 +128,8 @@ public class PostRepositoryAdoNet : IPostRepository
         using var conn = GetConnection();
         using var cmd = conn.CreateCommand();
 
-        var whereClauses = new List<string> { "IsDeleted = 0" };
-        if (!string.IsNullOrWhiteSpace(searchQuery))
-        {
-            whereClauses.Add("Name LIKE @SearchQuery");
-            cmd.Parameters.AddWithValue("@SearchQuery", "%" + searchQuery + "%");
-        }
-        if (!string.IsNullOrWhiteSpace(category))
-        {
-            whereClauses.Add("Category = @Category");
-            cmd.Parameters.AddWithValue("@Category", category);
-        }
-
-        string where = string.Join(" AND ", whereClauses);
-        string orderBy = sortOrder switch
-        {
-            "Name" => "ORDER BY Name",
-            "NameDesc" => "ORDER BY Name DESC",
-            "DisplayOrder" => "ORDER BY DisplayOrder",
-            _ => "ORDER BY DisplayOrder"
-        };
-
-        cmd.CommandText = $@"
-            SELECT COUNT(*) FROM Posts WHERE {where};
-            SELECT Id, Active, Created, CreatedBy, Name, Category
-            FROM Posts
-            WHERE {where}
-            {orderBy}
-            OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;";
-
-        cmd.Parameters.AddWithValue("@Offset", pageIndex * pageSize);
-        cmd.Parameters.AddWithValue("@PageSize", pageSize);
+        cmd.CommandText = PostSql.Page(pageIndex, pageSize, searchField, searchQuery, sortOrder,
+            parentIdentifier, category, (key, value) => cmd.Parameters.AddWithValue("@" + key, value));
 
         await conn.OpenAsync();
         using var reader = await cmd.ExecuteReaderAsync();
@@ -180,15 +142,7 @@ public class PostRepositoryAdoNet : IPostRepository
         await reader.NextResultAsync();
         while (await reader.ReadAsync())
         {
-            items.Add(new Post
-            {
-                Id = reader.GetInt64(0),
-                Active = reader.IsDBNull(1) ? (bool?)null : reader.GetBoolean(1),
-                Created = reader.GetDateTimeOffset(2),
-                CreatedBy = reader.IsDBNull(3) ? null : reader.GetString(3),
-                Name = reader.IsDBNull(4) ? null : reader.GetString(4),
-                Category = reader.IsDBNull(5) ? null : reader.GetString(5)
-            });
+            items.Add(ReadPost(reader));
         }
 
         return new ArticleSet<Post, int>(items, totalCount);

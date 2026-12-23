@@ -39,7 +39,8 @@ public class PostRepository : IPostRepository
     public async Task<Post> AddAsyncDefault(Post model)
     {
         await using var context = CreateContext();
-        model.Created = DateTime.UtcNow;
+        model.Created = DateTimeOffset.UtcNow;
+        model.Active ??= true;
         model.IsDeleted = false;
         context.Posts.Add(model);
         await context.SaveChangesAsync();
@@ -49,7 +50,8 @@ public class PostRepository : IPostRepository
     public async Task<Post> AddAsync(Post model)
     {
         await using var context = CreateContext();
-        model.Created = DateTime.UtcNow;
+        model.Created = DateTimeOffset.UtcNow;
+        model.Active ??= true;
         model.IsDeleted = false;
 
         // 현재 가장 높은 DisplayOrder 값 조회
@@ -69,8 +71,7 @@ public class PostRepository : IPostRepository
         await using var context = CreateContext();
         return await context.Posts
             .Where(m => !m.IsDeleted)
-            //.OrderByDescending(m => m.Id)
-            .OrderBy(m => m.DisplayOrder)
+            .OrderBy(m => m.DisplayOrder).ThenBy(m => m.Id)
             .ToListAsync();
     }
 
@@ -86,20 +87,26 @@ public class PostRepository : IPostRepository
     public async Task<bool> UpdateAsync(Post model)
     {
         await using var context = CreateContext();
-        context.Attach(model);
-        context.Entry(model).State = EntityState.Modified;
-        return await context.SaveChangesAsync() > 0;
+        // Preserve the creator, ordering and soft-delete state when saving an edited form.
+        model.Active ??= true;
+        return await context.Posts.Where(p => p.Id == model.Id && !p.IsDeleted)
+            .ExecuteUpdateAsync(set => set
+                .SetProperty(p => p.Active, model.Active)
+                .SetProperty(p => p.Name, model.Name)
+                .SetProperty(p => p.Title, model.Title)
+                .SetProperty(p => p.Category, model.Category)
+                .SetProperty(p => p.FileName, model.FileName)
+                .SetProperty(p => p.FileSize, model.FileSize)
+                .SetProperty(p => p.DownCount, model.DownCount)
+                .SetProperty(p => p.ParentId, model.ParentId)
+                .SetProperty(p => p.ParentKey, model.ParentKey)) > 0;
     }
 
     public async Task<bool> DeleteAsync(long id)
     {
         await using var context = CreateContext();
-        var entity = await context.Posts.FindAsync(id);
-        if (entity == null || entity.IsDeleted) return false;
-
-        entity.IsDeleted = true;
-        context.Posts.Update(entity);
-        return await context.SaveChangesAsync() > 0;
+        return await context.Posts.Where(p => p.Id == id && !p.IsDeleted)
+            .ExecuteUpdateAsync(set => set.SetProperty(p => p.IsDeleted, true)) > 0;
     }
 
     public async Task<ArticleSet<Post, int>> GetAllAsync<TParentIdentifier>(
@@ -116,7 +123,18 @@ public class PostRepository : IPostRepository
             .Where(m => !m.IsDeleted)
             .AsQueryable();
 
-        // category 필터 적용
+        ArgumentOutOfRangeException.ThrowIfNegative(pageIndex);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
+        if (parentIdentifier is string key && !string.IsNullOrWhiteSpace(key))
+        {
+            query = query.Where(m => m.ParentKey == key);
+        }
+        else if (parentIdentifier is int or long && Convert.ToInt64(parentIdentifier) > 0)
+        {
+            var id = Convert.ToInt64(parentIdentifier);
+            query = query.Where(m => m.ParentId == id);
+        }
+
         if (!string.IsNullOrWhiteSpace(category))
         {
             query = query.Where(m => m.Category == category);
@@ -124,20 +142,22 @@ public class PostRepository : IPostRepository
 
         if (!string.IsNullOrEmpty(searchQuery))
         {
-            query = query.Where(m => m.Name != null && m.Name.Contains(searchQuery));
+            query = searchField == "Title"
+                ? query.Where(m => m.Title != null && m.Title.Contains(searchQuery))
+                : query.Where(m => m.Name != null && m.Name.Contains(searchQuery));
         }
 
-        query = sortOrder switch
+        var ordered = sortOrder switch
         {
             "Name" => query.OrderBy(m => m.Name),
             "NameDesc" => query.OrderByDescending(m => m.Name),
-            "DisplayOrder" => query.OrderBy(m => m.DisplayOrder),
+            "DisplayOrderDesc" => query.OrderByDescending(m => m.DisplayOrder),
             _ => query.OrderBy(m => m.DisplayOrder)
         };
 
         var totalCount = await query.CountAsync();
-        var items = await query
-            .Skip(pageIndex * pageSize)
+        var items = await ordered.ThenBy(m => m.Id)
+            .Skip(checked(pageIndex * pageSize))
             .Take(pageSize)
             .ToListAsync();
 
@@ -147,10 +167,10 @@ public class PostRepository : IPostRepository
     public async Task<bool> MoveUpAsync(long id)
     {
         await using var context = CreateContext();
-        var current = await context.Posts.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        var current = await context.Posts.AsTracking().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
         if (current == null) return false;
 
-        var upper = await context.Posts
+        var upper = await context.Posts.AsTracking()
             .Where(x => x.DisplayOrder < current.DisplayOrder && !x.IsDeleted)
             .OrderByDescending(x => x.DisplayOrder)
             .FirstOrDefaultAsync();
@@ -162,10 +182,6 @@ public class PostRepository : IPostRepository
         current.DisplayOrder = upper.DisplayOrder;
         upper.DisplayOrder = temp;
 
-        // 명시적 변경 추적
-        context.Posts.Update(current);
-        context.Posts.Update(upper);
-
         await context.SaveChangesAsync();
         return true;
     }
@@ -173,10 +189,10 @@ public class PostRepository : IPostRepository
     public async Task<bool> MoveDownAsync(long id)
     {
         await using var context = CreateContext();
-        var current = await context.Posts.FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
+        var current = await context.Posts.AsTracking().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted);
         if (current == null) return false;
 
-        var lower = await context.Posts
+        var lower = await context.Posts.AsTracking()
             .Where(x => x.DisplayOrder > current.DisplayOrder && !x.IsDeleted)
             .OrderBy(x => x.DisplayOrder)
             .FirstOrDefaultAsync();
@@ -187,10 +203,6 @@ public class PostRepository : IPostRepository
         int temp = current.DisplayOrder;
         current.DisplayOrder = lower.DisplayOrder;
         lower.DisplayOrder = temp;
-
-        // 명시적 변경 추적
-        context.Posts.Update(current);
-        context.Posts.Update(lower);
 
         await context.SaveChangesAsync();
         return true;

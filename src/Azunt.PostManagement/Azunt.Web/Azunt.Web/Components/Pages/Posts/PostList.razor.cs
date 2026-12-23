@@ -1,11 +1,10 @@
-﻿using Azunt.Components.Dialogs;
-using Azunt.PostManagement;
+﻿using Azunt.PostManagement;
 using Azunt.Web.Components.Pages.Posts.Components;
 using Azunt.Web.Data;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Extensions.Configuration;
+using Azunt.Web.Components.Pages.Posts.Services;
 using Microsoft.JSInterop;
 using System;
 using System.Collections.Generic;
@@ -31,18 +30,23 @@ public partial class PostList : ComponentBase
     #region Injectors
     [Inject] public NavigationManager NavigationManagerInjector { get; set; } = null!;
     [Inject] public IJSRuntime JSRuntimeInjector { get; set; } = null!;
-    [Inject] public IPostRepository RepositoryReference { get; set; } = null!;
-    [Inject] public IConfiguration Configuration { get; set; } = null!;
-    [Inject] public PostDbContextFactory DbContextFactory { get; set; } = null!;
+    [Inject(Key = PostRepositoryKeys.Default)] public IPostRepository RepositoryReference { get; set; } = null!;
     [Inject] public UserManager<ApplicationUser> UserManagerRef { get; set; } = null!;
-    [Inject] public AuthenticationStateProvider AuthenticationStateProviderRef { get; set; } = null!;
-    [Inject] private IPostStorageService PostStorage { get; set; } = null!;
+    [CascadingParameter] private Task<AuthenticationState>? AuthenticationStateTask { get; set; }
+    [Inject] private ILogger<PostList> Logger { get; set; } = null!;
+    [Inject(Key = PostStorageRegistration.Default)] private IPostStorageService PostStorage { get; set; } = null!;
     #endregion
 
     #region Properties
     public string EditorFormTitle { get; set; } = "CREATE";
     public ModalForm EditorFormReference { get; set; } = null!;
-    public DeleteDialog DeleteDialogReference { get; set; } = null!;
+    private PostModel? pendingDelete;
+    private bool isDeleting;
+    private bool focusDeleteCancel;
+    private ElementReference cancelDeleteButton;
+    private string? deleteError;
+    private string? deleteNotice;
+    private int comboRevision;
     protected List<PostModel> models = new();
     protected PostModel model = new();
     public bool IsInlineDialogShow { get; set; } = false;
@@ -60,35 +64,69 @@ public partial class PostList : ComponentBase
     #region Lifecycle
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (focusDeleteCancel && pendingDelete != null)
+        {
+            focusDeleteCancel = false;
+            try { await cancelDeleteButton.FocusAsync(); }
+            catch (JSDisconnectedException) { }
+            catch (JSException ex) { Logger.LogDebug(ex, "Could not focus the cancel button."); }
+        }
+
         if (firstRender)
         {
-            timeZoneOffsetMinutes = await JSRuntimeInjector.InvokeAsync<int>("Azunt.TimeZone.getLocalOffsetMinutes");
-            StateHasChanged(); // UI에 반영되도록
+            try
+            {
+                timeZoneOffsetMinutes = await JSRuntimeInjector.InvokeAsync<int>("Azunt.TimeZone.getLocalOffsetMinutes");
+                StateHasChanged();
+            }
+            catch (JSDisconnectedException) { }
+            catch (JSException ex) { Logger.LogWarning(ex, "Displaying post times in UTC."); }
         }
     }
 
-    protected override async Task OnInitializedAsync()
+    protected override async Task OnParametersSetAsync()
     {
         if (string.IsNullOrEmpty(UserId) || string.IsNullOrEmpty(UserName))
             await GetUserIdAndUserName();
 
-        await DisplayData();
+        var filter = (ParentId, ParentKey, Category);
+        if (lastFilter != filter)
+        {
+            if (!isDeleting) CancelDelete();
+            deleteNotice = null;
+            lastFilter = filter;
+            pager.PageIndex = 0;
+            pager.PageNumber = 1;
+            await DisplayData();
+        }
     }
     #endregion
+
+    private (int ParentId, string ParentKey, string Category)? lastFilter;
+    private long loadId;
 
     #region Data Load
     private async Task DisplayData()
     {
-        var articleSet = ParentKey != ""
+        var requestId = ++loadId;
+        var articleSet = !string.IsNullOrWhiteSpace(ParentKey)
             ? await RepositoryReference.GetAllAsync<string>(pager.PageIndex, pager.PageSize, "", searchQuery, sortOrder, ParentKey, Category)
             : await RepositoryReference.GetAllAsync<int>(pager.PageIndex, pager.PageSize, "", searchQuery, sortOrder, ParentId, Category);
 
+        if (requestId != loadId) return;
+        // A delete can remove the only row on the last page.
+        var lastPage = Math.Max(0, (articleSet.TotalCount - 1) / pager.PageSize);
+        if (pager.PageIndex > lastPage)
+        {
+            await PageIndexChanged(lastPage);
+            return;
+        }
         pager.RecordCount = articleSet.TotalCount;
         models = articleSet.Items.ToList();
         StateHasChanged();
     }
 
-    protected async void PageIndexChanged(int pageIndex)
+    protected async Task PageIndexChanged(int pageIndex)
     {
         pager.PageIndex = pageIndex;
         pager.PageNumber = pageIndex + 1;
@@ -113,31 +151,85 @@ public partial class PostList : ComponentBase
 
     protected void DeleteBy(PostModel m)
     {
-        model = m;
-        DeleteDialogReference.Show();
+        if (isDeleting || pendingDelete != null) return;
+        pendingDelete = m;
+        deleteError = null;
+        deleteNotice = null;
+        focusDeleteCancel = true;
     }
 
-    protected async void CreateOrEdit()
+    private void CancelDelete()
+    {
+        if (isDeleting) return;
+        pendingDelete = null;
+        focusDeleteCancel = false;
+        deleteError = null;
+    }
+
+    private void HandleDeleteKey(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape") CancelDelete();
+    }
+
+    protected async Task CreateOrEdit()
     {
         EditorFormReference.Hide();
-        await Task.Delay(50);
+        comboRevision++;
         model = new PostModel();
         await DisplayData();
     }
 
-    protected async void DeleteClick()
+    private async Task DeleteClick()
     {
-        if (!string.IsNullOrEmpty(model.FileName))
-        {
-            // 먼저 파일을 삭제
-            await PostStorage.DeleteAsync(model.FileName);
-        }
+        if (isDeleting || pendingDelete is not { } item) return;
 
-        // 그 후, 데이터베이스에서 파일 레코드 삭제
-        await RepositoryReference.DeleteAsync(model.Id);
-        DeleteDialogReference.Hide();
-        model = new PostModel();
-        await DisplayData();
+        isDeleting = true;
+        deleteError = null;
+        try
+        {
+            bool deleted;
+            try
+            {
+                deleted = await RepositoryReference.DeleteAsync(item.Id);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Could not delete post {Id}.", item.Id);
+                deleteError = "Could not delete the post. Please try again.";
+                return;
+            }
+
+            if (!deleted)
+            {
+                deleteNotice = "This post was already deleted or is no longer available.";
+            }
+            else if (!string.IsNullOrEmpty(item.FileName))
+            {
+                try { await PostStorage.DeleteAsync(item.FileName); }
+                catch (Exception ex)
+                {
+                    Logger.LogWarning(ex, "Attachment cleanup failed for post {Id}.", item.Id);
+                    deleteNotice = "Post deleted. The attachment could not be removed. Check the storage settings.";
+                }
+            }
+
+            pendingDelete = null;
+            models.RemoveAll(m => m.Id == item.Id);
+            try
+            {
+                await DisplayData();
+                comboRevision++;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError(ex, "Could not refresh posts after deleting {Id}.", item.Id);
+                deleteNotice = $"{deleteNotice} Could not reload the list. Refresh this page.".TrimStart();
+            }
+        }
+        finally
+        {
+            isDeleting = false;
+        }
     }
     #endregion
 
@@ -154,17 +246,10 @@ public partial class PostList : ComponentBase
         model = new PostModel();
     }
 
-    protected async void ToggleClick()
+    protected async Task ToggleClick()
     {
-        var connectionString = Configuration.GetConnectionString("DefaultConnection");
-
-        if (string.IsNullOrWhiteSpace(connectionString))
-            throw new InvalidOperationException("DefaultConnection is not configured.");
-
-        await using var context = DbContextFactory.CreateDbContext(connectionString);
-        model.Active = !model.Active;
-        context.Posts.Update(model);
-        await context.SaveChangesAsync();
+        model.Active = !(model.Active ?? false);
+        await RepositoryReference.UpdateAsync(model);
 
         IsInlineDialogShow = false;
         model = new PostModel();
@@ -173,14 +258,15 @@ public partial class PostList : ComponentBase
     #endregion
 
     #region Search & Sort
-    protected async void Search(string query)
+    protected async Task Search(string query)
     {
         pager.PageIndex = 0;
+        pager.PageNumber = 1;
         searchQuery = query;
         await DisplayData();
     }
 
-    protected async void SortByName()
+    protected async Task SortByName()
     {
         sortOrder = sortOrder switch
         {
@@ -192,7 +278,7 @@ public partial class PostList : ComponentBase
         await DisplayData();
     }
 
-    protected async void SortBy(string column)
+    protected async Task SortBy(string column)
     {
         // 이미 다른 컬럼 정렬 중이면 초기화
         if (!sortOrder.StartsWith(column))
@@ -221,8 +307,7 @@ public partial class PostList : ComponentBase
     #region User Info
     private async Task GetUserIdAndUserName()
     {
-        var authState = await AuthenticationStateProviderRef.GetAuthenticationStateAsync();
-        var user = authState.User;
+        var user = AuthenticationStateTask is null ? null : (await AuthenticationStateTask).User;
 
         if (user?.Identity?.IsAuthenticated == true)
         {

@@ -17,31 +17,37 @@
                         <DataAnnotationsValidator />
                         <ValidationSummary class="text-danger" />
 
-                        <input type="hidden" @bind="ModelEdit.Id" />
+                        @if (error != null)
+                        {
+                            <div class="alert alert-danger" role="alert">@error</div>
+                        }
+                        <fieldset disabled="@saving">
+                            <input type="hidden" @bind="ModelEdit.Id" />
 
-                        <div class="mb-3">
-                            <label class="form-label fw-bold">Upload Post</label>
-                            <Microsoft.AspNetCore.Components.Forms.InputFile OnChange="HandlePostChange" class="form-control" />
-                            @if (!string.IsNullOrEmpty(ModelEdit.FileName))
-                            {
-                                <div class="form-text mt-1">📎 Selected: <strong>@System.Net.WebUtility.UrlDecode(ModelEdit.FileName)</strong></div>
-                            }
-                        </div>
+                            <div class="mb-3">
+                                <label class="form-label fw-bold">Upload Post</label>
+                                <Microsoft.AspNetCore.Components.Forms.InputFile OnChange="HandlePostChange" class="form-control" />
+                                @if (selectedFile != null || !string.IsNullOrEmpty(ModelEdit.FileName))
+                                {
+                                    <div class="form-text mt-1">📎 Selected: <strong>@(selectedFile?.Name ?? ModelEdit.FileName)</strong></div>
+                                }
+                            </div>
 
-                        <div class="mb-3">
-                            <label for="txtName" class="form-label fw-bold">Display Name</label>
-                            <InputText id="txtName" class="form-control" placeholder="Enter name" @bind-Value="ModelEdit.Name" />
-                            <ValidationMessage For="@(() => ModelEdit.Name)" />
-                        </div>
+                            <div class="mb-3">
+                                <label for="txtName" class="form-label fw-bold">Display Name</label>
+                                <InputText id="txtName" class="form-control" placeholder="Enter name" @bind-Value="ModelEdit.Name" />
+                                <ValidationMessage For="@(() => ModelEdit.Name)" />
+                            </div>
 
-                        <div class="d-flex justify-content-end pt-3">
-                            <button type="submit" class="btn btn-success me-2">
-                                <i class="bi bi-check-circle me-1"></i> Save
-                            </button>
-                            <button type="button" class="btn btn-secondary" @onclick="Hide">
-                                <i class="bi bi-x-circle me-1"></i> Cancel
-                            </button>
-                        </div>
+                            <div class="d-flex justify-content-end pt-3">
+                                <button type="submit" class="btn btn-success me-2">
+                                    <i class="bi bi-check-circle me-1"></i> Save
+                                </button>
+                                <button type="button" class="btn btn-secondary" @onclick="Hide">
+                                    <i class="bi bi-x-circle me-1"></i> Cancel
+                                </button>
+                            </div>
+                        </fieldset>
                     </EditForm>
                 </div>
             </div>

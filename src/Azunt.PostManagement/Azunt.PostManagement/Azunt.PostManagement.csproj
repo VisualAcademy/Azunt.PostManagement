@@ -1,12 +1,15 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <TargetFramework>net8.0</TargetFramework>
+        <TargetFrameworks>net8.0;net10.0;net11.0</TargetFrameworks>
+        <EfVersion Condition="'$(TargetFramework)' == 'net8.0'">8.0.34</EfVersion>
+        <EfVersion Condition="'$(TargetFramework)' == 'net10.0'">10.0.16</EfVersion>
+        <EfVersion Condition="'$(TargetFramework)' == 'net11.0'">11.0.1</EfVersion>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
 
         <!-- 버전 정보 -->
-        <VersionPrefix>1.0.1</VersionPrefix>
+        <VersionPrefix>1.1.0</VersionPrefix>
         <VersionSuffix></VersionSuffix>
 
         <!-- NuGet 기본 정보 -->
@@ -32,12 +35,14 @@
 
     <ItemGroup>
         <PackageReference Include="Azunt" Version="1.2.4" />
-        <PackageReference Include="Dapper" Version="2.1.72" />
-        <PackageReference Include="Dul" Version="1.3.4" />
-        <PackageReference Include="Microsoft.Data.SqlClient" Version="7.0.0" />
-        <PackageReference Include="Microsoft.EntityFrameworkCore" Version="8.0.1" />
-        <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.1" />
-        <PackageReference Include="System.Configuration.ConfigurationManager" Version="8.0.1" />
+        <PackageReference Include="Dapper" Version="2.1.100" />
+        <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.2" Condition="'$(TargetFramework)' == 'net8.0'" />
+        <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" Condition="'$(TargetFramework)' != 'net8.0'" />
+        <!-- Keep SqlClient's transitive dependencies on serviced versions. -->
+        <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" Condition="'$(TargetFramework)' != 'net8.0'" />
+        <PackageReference Include="System.Security.Cryptography.Pkcs" Version="8.0.2" Condition="'$(TargetFramework)' == 'net8.0'" />
+        <PackageReference Include="Microsoft.EntityFrameworkCore" Version="$(EfVersion)" />
+        <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="$(EfVersion)" />
 
         <!-- 솔루션 루트의 파일을 NuGet에 포함 -->
         <None Include="..\..\..\README.md" Pack="true" PackagePath="" />

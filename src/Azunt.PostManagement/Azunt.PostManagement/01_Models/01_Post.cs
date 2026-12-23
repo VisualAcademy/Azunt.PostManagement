@@ -84,9 +84,9 @@ namespace Azunt.PostManagement
         /// [3] Title of the file (required)
         /// </summary>
         //[Required(ErrorMessage = "Please enter a title.")]
-        [MaxLength(255)]
+        [MaxLength(512)]
         [Display(Name = "Title")]
-        [Column(TypeName = "NVarChar(255)")]
+        [Column(TypeName = "NVarChar(512)")]
         public string? Title { get; set; } = string.Empty;
     }
 }
